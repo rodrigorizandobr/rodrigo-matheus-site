@@ -46,8 +46,19 @@ const json = (method: string, headers: Record<string, string>, body?: unknown): 
  * O Firebase Hosting corta o rewrite para o Cloud Run em 60 s, e gerar um post leva 60-70 s:
  * o servidor terminava e o painel recebia 504. Operações longas vão direto ao Cloud Run (limite
  * de 1000 s); o backend libera CORS para o site nas rotas de `/api/blog/admin/`.
+ *
+ * DUAS origens, na ordem: o alias antigo `*.a.run.app` primeiro (o que os vídeos já usam) e a
+ * URL canônica da região como reserva. Medido em 2026-12-12: no celular o painel caía em
+ * "falha de rede: Failed to fetch" sem NENHUMA requisição chegar ao Cloud Run — quando a falha
+ * é de rede (status 0), a próxima origem tenta; erro HTTP do servidor não troca de origem,
+ * porque aí o servidor respondeu e repetir a operação poderia duplicar o post.
  */
-export const LONG_BASE = 'https://portfolio-api-isf23x3ntq-rj.a.run.app'
+export const LONG_BASES = [
+  'https://portfolio-api-isf23x3ntq-rj.a.run.app',
+  'https://portfolio-api-394784830589.southamerica-east1.run.app',
+]
+/** A primeira origem — vídeo do recorte e prévia usam esta. */
+export const LONG_BASE = LONG_BASES[0]
 
 export type TokenGetter = () => Promise<string>
 
@@ -69,8 +80,21 @@ export const blogApi = {
   admin(getToken: TokenGetter, getProof: TokenGetter) {
     const call = async <T>(url: string, method = 'GET', body?: unknown): Promise<T> =>
       request<T>(url, json(method, await credentials(getToken, getProof), body))
-    const callLong = async <T>(url: string, method: string, body?: unknown): Promise<T> =>
-      call<T>(`${LONG_BASE}${url}`, method, body)
+    const callLong = async <T>(url: string, method: string, body?: unknown): Promise<T> => {
+      const init = json(method, await credentials(getToken, getProof), body)
+      let falha: unknown
+      for (const base of LONG_BASES) {
+        try {
+          return await request<T>(`${base}${url}`, init)
+        } catch (err) {
+          // status 0 = a requisição não chegou (rede/DNS/bloqueio): vale tentar a outra origem.
+          // Erro HTTP = o servidor respondeu; repetir poderia gerar o post duas vezes.
+          if (!(err instanceof ApiError) || err.status !== 0) throw err
+          falha = err
+        }
+      }
+      throw falha
+    }
 
     return {
       list: async () => (await call<{ posts: Post[] }>('/api/blog/admin/posts')).posts,

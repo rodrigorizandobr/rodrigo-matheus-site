@@ -127,6 +127,35 @@ describe('painel', () => {
   })
 })
 
+describe('operações longas: segunda origem', () => {
+  const token = async () => 'jwt-123'
+
+  it('origem que não responde (Failed to fetch) cede a vez para a seguinte', async () => {
+    const f = vi.fn(async (url: string) => {
+      if (String(url).includes('isf23x3ntq')) throw new TypeError('Failed to fetch')
+      return { ok: true, status: 201, json: async () => ({ post: post() }) }
+    })
+    vi.stubGlobal('fetch', f)
+    const p = await blogApi.admin(token, proof).generate('tema')
+    expect(p.id).toBe('1')
+    const urls = f.mock.calls.map((c) => String(c[0]))
+    expect(urls[0]).toContain('isf23x3ntq')
+    expect(urls[1]).toContain('southamerica-east1')
+  })
+
+  it('resposta HTTP de erro não troca de origem: o servidor respondeu', async () => {
+    const f = vi.fn(async () => ({ ok: false, status: 502, json: async () => ({ error: 'sem crédito' }) }))
+    vi.stubGlobal('fetch', f)
+    await expect(blogApi.admin(token, proof).generate()).rejects.toThrow(/sem crédito/)
+    expect(f).toHaveBeenCalledTimes(1)
+  })
+
+  it('todas as origens fora: a mensagem diz que o servidor não foi alcançado', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
+    await expect(blogApi.admin(token, proof).generate()).rejects.toMatchObject({ status: 0 })
+  })
+})
+
 describe('biblioteca de mídia', () => {
   const token = async () => 'jwt-123'
 

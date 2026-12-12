@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import time
 from datetime import datetime, timezone
 from functools import wraps
 from typing import Any
@@ -344,6 +345,12 @@ def admin_generate():
     body = request.get_json(silent=True) or {}
     research_flag = body.get("research")
     image_flag = body.get("withImage")
+    # Uma linha no começo e outra no fim (com a duração): quando o painel mostra "Failed to fetch",
+    # o log diz se a requisição chegou e o que aconteceu — medido em 2026-12-12, a falha do celular
+    # não deixava rastro nenhum, porque nenhuma requisição chegava.
+    inicio = time.monotonic()
+    print(f"[generate] início modo={body.get('mode') or 'notícia'} tema={str(body.get('topic') or '')[:60]!r}",
+          flush=True)
     try:
         post = service.generate(body.get("topic"), context=body.get("context", ""),
                                 use_research=research_flag if isinstance(research_flag, bool) else None,
@@ -351,11 +358,15 @@ def admin_generate():
                                 reflection=body.get("mode") == "reflection",
                                 with_image=image_flag if isinstance(image_flag, bool) else True)
     except service.NoTopicError as exc:
+        print(f"[generate] fim 409 em {time.monotonic() - inicio:.1f}s: {exc}", flush=True)
         return jsonify({"error": str(exc)}), 409
     except service.NoResearchError as exc:
+        print(f"[generate] fim 422 em {time.monotonic() - inicio:.1f}s: {exc}", flush=True)
         return jsonify({"error": str(exc)}), 422
-    except service.gemini.GeminiError as exc:
+    except Exception as exc:  # GeminiError e qualquer falha do provedor viram 502 com a mensagem
+        print(f"[generate] fim 502 em {time.monotonic() - inicio:.1f}s: {exc}", flush=True)
         return jsonify({"error": str(exc)}), 502
+    print(f"[generate] fim 201 em {time.monotonic() - inicio:.1f}s post={post.get('id')}", flush=True)
     return jsonify({"post": _json(post)}), 201
 
 
