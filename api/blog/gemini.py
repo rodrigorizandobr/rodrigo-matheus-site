@@ -434,31 +434,39 @@ Escreva o post completo em português e em inglês, seguindo as regras."""
 # Formato tipo "top voice" de LinkedIn (Ricardo Amorim): citação/afirmação curta + UMA
 # história pequena e real da carreira de Rodrigo + lição que qualquer um reconhece,
 # fechando em pergunta aberta. Medido contra o post de notícia: texto nativo curto puxa
-# mais comentário que o artigo de 3 seções — aqui o tamanho pequeno É a regra, não um
-# efeito colateral do orçamento do LinkedIn.
+# mais comentário que o artigo de 3 seções. Em 2026-12-12 o PO pediu mais corpo: 1 parágrafo
+# dava 788–928 caracteres num espaço de ~2.800 — agora são 4 movimentos, cada um com seu
+# parágrafo, e o pior caso medido (`TestCabeInteiroNoLinkedIn`) segue dentro do orçamento,
+# para o fecho (a pergunta) nunca ser cortado.
 REFLECTION_SECTIONS = 1
-REFLECTION_PARAGRAPHS = 1
-MIN_REFLECTION_WORDS = 60
-MAX_REFLECTION_WORDS = 120
+REFLECTION_PARAGRAPHS = 4
+MIN_REFLECTION_WORDS = 65
+MAX_REFLECTION_WORDS = 80
 
 RULES_REFLECTION = f"""REGRAS DE ESCRITA — formato REFLEXÃO, diferente do post de notícia:
 
 1. NÃO É COMENTÁRIO DE NOTÍCIA. Não há fato da semana para resumir nem prós e contras pra
-   pesar. É uma reflexão pessoal, no molde de quem para o feed com uma frase e conta uma
-   história pequena por trás dela — pense em uma citação ou afirmação curta seguida de UM
-   parágrafo de reflexão, não em um artigo.
+   pesar. É uma reflexão pessoal, no molde de quem para o feed com uma frase e conta a
+   história por trás dela — pense em uma citação ou afirmação curta seguida de uma reflexão
+   em quatro movimentos, não em um artigo.
 2. TÍTULO é a própria afirmação ou pergunta que abre a reflexão — curta, direta, do jeito
    que alguém diria em voz alta, nunca um resumo do parágrafo que vem depois. Em até
    {MAX_TITLE_CHARS} caracteres, em caixa de frase (nunca Com Cada Palavra Maiúscula).
 3. `excerpt` é a mesma ideia do título, com uma frase a mais de contexto, em até
    {MAX_EXCERPT_CHARS} caracteres.
-4. ESTRUTURA: {REFLECTION_SECTIONS} seção, {REFLECTION_PARAGRAPHS} parágrafo, de
-   {MIN_REFLECTION_WORDS} a {MAX_REFLECTION_WORDS} palavras. O parágrafo conta UMA cena real
-   e pequena da carreira de Rodrigo — um momento específico, não um resumo de anos de
-   experiência — e puxa dela uma lição que qualquer pessoa que lidera ou constrói alguma
-   coisa reconhece na própria rotina, fechando SEMPRE em uma pergunta aberta de verdade,
-   dirigida ao leitor, específica DESTA cena (nunca uma pergunta genérica). `heading`
-   sempre vazio: sem título de seção.
+4. ESTRUTURA: {REFLECTION_SECTIONS} seção, {REFLECTION_PARAGRAPHS} parágrafos de
+   {MIN_REFLECTION_WORDS} a {MAX_REFLECTION_WORDS} palavras cada, um movimento por parágrafo:
+   (1) a afirmação ou pergunta que ABRE a reflexão, sem rodeio, seguida da cena real e
+   pequena da carreira de Rodrigo que a ilustra; (2) o que aconteceu nessa cena, com o
+   detalhe concreto que o material sustenta (empresa, cargo, tempo, tamanho do time, número);
+   (3) o que a cena ensinou na prática — o mecanismo, dito como AFIRMAÇÃO direta, do jeito
+   que funciona e do jeito que trava; (4) a lição que qualquer pessoa que lidera ou constrói
+   reconhece na própria rotina, fechando SEMPRE em uma pergunta aberta de verdade, dirigida
+   ao leitor, específica DESTA cena (nunca uma pergunta genérica). Cada parágrafo diz UMA
+   coisa — mas PARA DEPOIS DE DESENVOLVER: o parágrafo de cena conta o que estava em jogo e
+   o que Rodrigo fez; o de mecanismo mostra o que funciona e o que trava no jeito de trabalhar
+   do time; o de lição diz o que fica para quem lidera. Parágrafo de duas frases é reflexão
+   pela metade. `heading` sempre vazio: sem título de seção.
 5. A CENA É REAL, NUNCA INVENTADA. Tudo sobre a carreira de Rodrigo sai do material
    (currículo) — empresa, cargo, ano, time. Não invente episódio, nome de pessoa, número
    ou empresa que não esteja no material; se o material não sustentar um detalhe
@@ -491,9 +499,43 @@ carreira dele que ilustre este tema — não é notícia, não troque de assunto
     material = f"MATERIAL DE APOIO — a carreira de Rodrigo, única fonte de fatos sobre ele:\n{context}\n" if context.strip() else ""
     prompt = f"""{cabecalho}
 
-{material}{_avoid_block(avoid_titles or [])}{_avoid_covers_block(avoid_covers or [])}
-Escreva a reflexão completa em português e em inglês, seguindo as regras."""
-    return _normalize(_call(prompt, f"{VOICE}\n\n{RULES_REFLECTION}"))
+    {material}{_avoid_block(avoid_titles or [])}{_avoid_covers_block(avoid_covers or [])}
+    Escreva a reflexão completa em português e em inglês, seguindo as regras."""
+    post = _normalize(_call(prompt, f"{VOICE}\n\n{RULES_REFLECTION}"))
+    return _grow_if_short(post)
+
+
+def _reflection_words(post: dict[str, Any]) -> int:
+    corpo = (post.get("i18n") or {}).get("pt") or {}
+    return sum(len(p.split()) for sec in corpo.get("sections") or [] for p in sec.get("paragraphs") or [])
+
+
+def _grow_if_short(post: dict[str, Any]) -> dict[str, Any]:
+    """Uma segunda passada quando a reflexão sai bem abaixo do pedido.
+
+    Medido em 2026-12-12, com as mesmas regras: 1.296, 1.752 e 2.061 caracteres em três
+    gerações seguidas — o modelo às vezes encolhe justamente os parágrafos de cena e de
+    mecanismo. UMA reescrita dirigida (nunca duas, nunca bloqueia o post) e só quando falta
+    um parágrafo inteiro de conteúdo. Não vale para o post de notícia, que já se mede pelo
+    orçamento do LinkedIn.
+    """
+    piso = (REFLECTION_PARAGRAPHS - 1) * MIN_REFLECTION_WORDS
+    if _reflection_words(post) >= piso:
+        return post
+    atual = json.dumps({"tags": post.get("tags", []), **{l: post["i18n"][l] for l in model.LANGS}},
+                       ensure_ascii=False)
+    pedido = f"""REFLEXÃO ATUAL (JSON):
+{atual}
+
+A reflexão ficou mais curta do que o pedido. Desenvolva os parágrafos de cena e de mecanismo
+até {MIN_REFLECTION_WORDS} a {MAX_REFLECTION_WORDS} palavras cada, com o detalhe concreto que já
+está no material — NÃO acrescente fato, número, nome ou episódio novo, nem invente memória.
+Mantenha o título, a abertura, a pergunta final e os dois idiomas como estão."""
+    try:
+        crescido = _normalize(_call(pedido, f"{VOICE}\n\n{RULES_REFLECTION}"))
+    except GeminiError:
+        return post  # crescer é acabamento: falhar aqui não derruba a reflexão
+    return crescido if _reflection_words(crescido) > _reflection_words(post) else post
 
 
 def revise_post(post: dict[str, Any], instruction: str) -> dict[str, Any]:

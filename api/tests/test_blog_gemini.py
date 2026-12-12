@@ -229,6 +229,19 @@ class TestCabeInteiroNoLinkedIn:
         assert len(texto) <= linkedin.POST_BUDGET
         assert "Continua no site" not in texto
 
+    def test_a_reflexao_no_pior_caso_tambem_cabe_sem_corte(self):
+        """Ela passou a usar o espaço do LinkedIn (pedido do PO, 2026-12-12): o fecho — a pergunta
+        que puxa comentário — não pode ser cortado por excesso de tamanho."""
+        paragrafo = " ".join(["abcdef"] * gemini.MAX_REFLECTION_WORDS)
+        secoes = [{"heading": "", "paragraphs": [paragrafo] * gemini.REFLECTION_PARAGRAPHS}]
+        pt = {"title": "t" * gemini.MAX_TITLE_CHARS, "excerpt": "e" * gemini.MAX_EXCERPT_CHARS, "sections": secoes}
+        texto = linkedin.share_text({"tags": ["lideranca", "carreira"], "i18n": {"pt": pt, "en": pt}}, self.URL)
+        assert len(texto) <= linkedin.POST_BUDGET
+
+    def test_a_reflexao_tem_substancia_suficiente_para_o_espaco_do_linkedin(self):
+        """Medido antes: 1 parágrafo de 60–120 palavras dava 788–928 caracteres — metade de vazio."""
+        assert gemini.REFLECTION_PARAGRAPHS * gemini.MIN_REFLECTION_WORDS >= 240
+
     def test_o_orcamento_deixa_folga_sob_o_limite_do_linkedin(self):
         assert linkedin.POST_BUDGET < linkedin.MAX_TEXT
 
@@ -465,11 +478,13 @@ class TestReflexaoPessoal:
         assert "ARTIGO, NÃO NOTICIÁRIO" not in regras
         assert "ANÁLISE" not in regras
 
-    def test_e_curto_uma_secao_um_paragrafo(self, fake):
+    def test_e_curto_uma_secao_sem_titulo_mas_com_quatro_movimentos(self, fake):
         gemini.generate_reflection("liderar quem sabe mais do que você", context="currículo aqui")
         regras = " ".join(_sistema(fake).split())
         assert f"{gemini.REFLECTION_SECTIONS} seç" in regras or "uma seção" in regras
         assert "não é comentário de notícia" in regras.lower()
+        assert f"{gemini.REFLECTION_PARAGRAPHS} parágrafos" in regras
+        assert f"{gemini.MIN_REFLECTION_WORDS} a {gemini.MAX_REFLECTION_WORDS} palavras" in regras
 
     def test_fecha_em_pergunta_aberta_tambem(self, fake):
         gemini.generate_reflection("liderar quem sabe mais do que você", context="currículo aqui")
@@ -487,6 +502,63 @@ class TestReflexaoPessoal:
     def test_reflexao_tambem_sai_sem_titulo_de_secao(self, fake):
         gemini.generate_reflection("liderar quem sabe mais do que você", context="currículo aqui")
         assert "`heading` sempre vazio" in " ".join(_sistema(fake).split())
+
+
+class TestReflexaoCurtaGanhaSegundaPassada:
+    """Medido: mesma regra, três gerações — 1.296, 1.752 e 2.061 caracteres. Quando encolhe,
+    UMA reescrita dirigida; nunca duas, nunca bloqueia o post."""
+
+    CURTA = {"slugBase": "x", "tags": ["lideranca"], "imagePrompt": "p", "imageAlt": "a",
+             "pt": {"title": "T", "excerpt": "e", "sections": [{"heading": "", "paragraphs": ["curto"]}]},
+             "en": {"title": "T", "excerpt": "e", "sections": [{"heading": "", "paragraphs": ["short"]}]}}
+
+    def _longa(self, palavras=gemini.MIN_REFLECTION_WORDS):
+        par = " ".join(["palavra"] * palavras)
+        return {"slugBase": "x", "tags": ["lideranca"], "imagePrompt": "p", "imageAlt": "a",
+                "pt": {"title": "T", "excerpt": "e", "sections": [
+                    {"heading": "", "paragraphs": [par] * gemini.REFLECTION_PARAGRAPHS}]},
+                "en": {"title": "T", "excerpt": "e", "sections": [
+                    {"heading": "", "paragraphs": [par] * gemini.REFLECTION_PARAGRAPHS}]}}
+
+    def test_curta_demais_pede_uma_reescrita_e_fica_com_a_maior(self, monkeypatch):
+        respostas = [self.CURTA, self._longa()]
+        chamadas = []
+
+        def _call(prompt, system, **kw):
+            chamadas.append(system)
+            return respostas[min(len(chamadas), len(respostas)) - 1]
+
+        monkeypatch.setattr(gemini, "_call", _call)
+        post = gemini.generate_reflection("tema", context="currículo")
+        assert len(chamadas) == 2
+        assert gemini.RULES_REFLECTION in chamadas[1]
+        assert gemini._reflection_words(post) >= (gemini.REFLECTION_PARAGRAPHS - 1) * gemini.MIN_REFLECTION_WORDS
+
+    def test_no_tamanho_nao_ha_segunda_chamada(self, monkeypatch):
+        chamadas = []
+        monkeypatch.setattr(gemini, "_call", lambda *a, **kw: chamadas.append(1) or self._longa())
+        gemini.generate_reflection("tema", context="currículo")
+        assert len(chamadas) == 1
+
+    def test_se_a_reescrita_nao_melhorar_fica_a_original_sem_terceira_tentativa(self, monkeypatch):
+        chamadas = []
+        monkeypatch.setattr(gemini, "_call", lambda *a, **kw: chamadas.append(1) or self.CURTA)
+        post = gemini.generate_reflection("tema", context="currículo")
+        assert len(chamadas) == 2
+        assert post["i18n"]["pt"]["sections"][0]["paragraphs"] == ["curto"]
+
+    def test_falha_na_reescrita_nao_derruba_a_reflexao(self, monkeypatch):
+        chamadas = []
+
+        def _call(*a, **kw):
+            chamadas.append(1)
+            if len(chamadas) == 1:
+                return self.CURTA
+            raise gemini.GeminiError("cota")
+
+        monkeypatch.setattr(gemini, "_call", _call)
+        post = gemini.generate_reflection("tema", context="currículo")
+        assert post["i18n"]["pt"]["title"] == "T"
 
 
 class TestSemSecoesESemVicioDeIA:
