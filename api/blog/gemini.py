@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import threading
 from typing import Any
 
 import requests
@@ -30,6 +31,9 @@ LLM_CHOICE = os.environ.get("BLOG_LLM", "").strip().lower()
 #: `service` e pela rotina do Mac no começo de cada operação. "" ou "auto" = automático.
 TEXT_PROVIDER = ""
 PROVIDERS = ("anthropic", "gemini", "runware")
+#: quem respondeu por último NESTA thread (ver `_written_model`): com reserva, o primeiro da
+#: cadeia pode ter falhado e quem escreveu foi o seguinte
+_estado = threading.local()
 FREE_JSON = claude.FREE_JSON
 
 # Teto alto de propósito: post cortado no meio foi o defeito mais comum no
@@ -220,31 +224,40 @@ RULES = f"""REGRAS DE ESCRITA — elas são o motivo deste blog existir:
    `imageAlt` em português, descrevendo a imagem para quem não a vê."""
 
 
-def provider(has_images: bool = False) -> str:
-    """Quem escreve/confeere TEXTO agora: `BLOG_LLM` manda, depois a configuração do
-    painel (`TEXT_PROVIDER`), depois a chave que existe (Anthropic, Gemini, Runware).
+def chain(has_images: bool = False) -> list[str]:
+    """Quem tentar, em ordem. Escolha EXPLÍCITA (`BLOG_LLM` ou o painel) devolve só ela: quem
+    escolheu um provedor quer aquele, e trocar sozinho esconderia o problema.
 
-    Chamada COM imagem nunca vai ao Runware, mesmo com ele escolhido: conferência de
-    foto e decisões do recorte de vídeo seguem no Anthropic/Gemini de sempre."""
+    Automático devolve a cadeia por chave disponível (Anthropic → Gemini → Runware) — é o que
+    impede uma conta sem crédito de derrubar a geração inteira (medido em produção, 2026-12-12).
+    Chamada COM imagem nunca inclui o Runware: conferência de foto e decisões do recorte de
+    vídeo seguem no Anthropic/Gemini de sempre."""
     escolha = LLM_CHOICE if LLM_CHOICE in PROVIDERS else TEXT_PROVIDER
     if escolha not in PROVIDERS:
         escolha = ""
     if has_images and escolha == "runware":
         escolha = ""
     if escolha:
-        return escolha
+        return [escolha]
+    ordem = []
     if claude.API_KEY:
-        return "anthropic"
+        ordem.append("anthropic")
     if API_KEY:
-        return "gemini"
-    if runware.API_KEY:
-        return "runware"
-    return "gemini"  # sem chave nenhuma: o caminho do Gemini levanta o erro dela faltando
+        ordem.append("gemini")
+    if runware.API_KEY and not has_images:
+        ordem.append("runware")
+    return ordem or ["gemini"]  # sem chave nenhuma: o caminho do Gemini levanta o erro dela faltando
+
+
+def provider(has_images: bool = False) -> str:
+    """O primeiro da cadeia — quem escreve/confeere TEXTO agora (ver `chain`)."""
+    return chain(has_images)[0]
 
 
 def _written_model() -> tuple[str, str]:
-    """(provedor, modelo de escrita) — o que uma geração deve registrar que escreveu o post."""
-    provedor = provider()
+    """(provedor, modelo de escrita) de quem REALMENTE respondeu — com reserva, o primeiro
+    da cadeia pode ter falhado; `_call` marca o que respondeu (por thread)."""
+    provedor = getattr(_estado, "provedor", "") or provider()
     return provedor, {
         "anthropic": claude.TEXT_MODEL,
         "gemini": TEXT_MODEL,
@@ -254,25 +267,41 @@ def _written_model() -> tuple[str, str]:
 
 def _call(prompt: str, system: str, schema: dict[str, Any] | None = None, model_name: str | None = None,
           temperature: float = 0.9, images: list[bytes] | None = None, timeout: int | None = None) -> dict[str, Any]:
-    """Uma chamada de texto/visão que devolve JSON. `model_name` vazio = o modelo de escrever; preenchido =
-    o de conferir/olhar imagem (no Claude e no Runware o nome do modelo do Gemini não vale, só o papel dele).
-    O Claude não recebe `temperature`: os modelos atuais recusam o campo com 400."""
-    provedor = provider(has_images=bool(images))
-    if provedor == "anthropic":
-        try:
-            return claude.complete(prompt, system, schema or POST_SCHEMA,
-                                   claude.TEXT_MODEL if model_name is None else claude.CHECK_MODEL,
-                                   images=images, timeout=timeout)
-        except claude.ClaudeError as exc:  # as rotas e o agendador já tratam GeminiError
-            raise GeminiError(str(exc)) from exc
-    if provedor == "runware":
-        try:
-            return runware.complete(prompt, system, schema or POST_SCHEMA,
-                                    runware.TEXT_MODEL if model_name is None else runware.CHECK_MODEL,
-                                    images=images, timeout=timeout, temperature=temperature)
-        except runware.RunwareError as exc:
-            raise GeminiError(str(exc)) from exc
+    """Uma chamada de texto/visão que devolve JSON, na ordem de `chain` (ver lá: escolha explícita
+    não tem reserva; Automático cai no próximo quando um falha).
 
+    `model_name` vazio = o modelo de escrever; preenchido = o de conferir/olhar imagem (no Claude e
+    no Runware o nome do modelo do Gemini não vale, só o papel dele). O Claude não recebe
+    `temperature`: os modelos atuais recusam o campo com 400.
+    """
+    tentativas = chain(has_images=bool(images))
+    falhas: list[str] = []
+    for provedor in tentativas:
+        try:
+            if provedor == "anthropic":
+                resposta = claude.complete(prompt, system, schema or POST_SCHEMA,
+                                           claude.TEXT_MODEL if model_name is None else claude.CHECK_MODEL,
+                                           images=images, timeout=timeout)
+            elif provedor == "runware":
+                resposta = runware.complete(prompt, system, schema or POST_SCHEMA,
+                                            runware.TEXT_MODEL if model_name is None else runware.CHECK_MODEL,
+                                            images=images, timeout=timeout, temperature=temperature)
+            else:
+                resposta = _ask_gemini(prompt, system, schema, model_name, temperature, images, timeout)
+        except (claude.ClaudeError, runware.RunwareError, GeminiError) as exc:
+            falhas.append(f"{provedor}: {exc}")
+            if len(tentativas) == 1:
+                raise GeminiError(str(exc)) from exc  # escolha explícita: o erro é o erro dela
+            continue
+        _estado.provedor = provedor
+        return resposta
+    # as rotas e o agendador já tratam GeminiError; a mensagem diz quem foi tentado
+    raise GeminiError(" | ".join(falhas) or "nenhum provedor de texto disponível")
+
+
+def _ask_gemini(prompt: str, system: str, schema: dict[str, Any] | None, model_name: str | None,
+                temperature: float, images: list[bytes] | None, timeout: int | None) -> dict[str, Any]:
+    """A chamada direta ao Google (o caminho histórico do blog)."""
     if not API_KEY:
         raise GeminiError("GEMINI_API_KEY não configurada no serviço")
 

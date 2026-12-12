@@ -692,6 +692,7 @@ mesmo caminho (`gemini.FREE_JSON` = JSON livre). **Capa por IA continua no Gemin
   (tom, tamanho por parágrafo, clichês) antes de confiar.
 - `conftest.isolate` zera `claude.API_KEY`: quem rodou `source .env` não manda teste de Gemini para o Claude.
 - Rotina do Mac: o instalador copia `ANTHROPIC_API_KEY`, `ANTHROPIC_WORKSPACE_ID` e `BLOG_LLM`; rode-o de novo.
+- **Provedor de texto é escolha do painel** (2026-12-12; `text_provider` em `blog_config/settings`, aplicado por `service` e pela rotina do Mac no começo de cada operação): Configuração → "Quem escreve" oferece **Automático / Anthropic / Gemini / Runware**. Automático mantém a precedência antiga (Anthropic → Gemini → Runware) e o `BLOG_LLM` — que agora aceita `runware` — segue mandando como emergência. O Runware escreve pelo endpoint compatível com OpenAI (`blog/runware.py`, Gemini 3.5 Flash-Lite via `BLOG_RUNWARE_TEXT_MODEL`/`BLOG_RUNWARE_CHECK_MODEL`, `response_format: json_object` + JSON pedido no prompt): medido ao vivo, o fecho do JSON estraga em ~1 de cada 5 chamadas (falta `}`/`]`, ou entra um caractere solto antes da última chave) — `parse_json` completa os fechamentos que faltam e tira um caractere na posição do erro, o resto o `repair`/`_normalize` barra, com `MAX_ATTEMPTS=5`. Vale para escrever, revisar e conferir afirmações; **chamada COM imagem nunca vai ao Runware** (conferência de foto e decisões do recorte seguem Anthropic/Gemini — `provider(has_images=...)`). Cada post grava `generation.provider` e o `model` de quem realmente escreveu (antes o `model` era sempre o do Gemini, mesmo com o Claude escrevendo). **O Automático tem RESERVA** (`gemini.chain`): falhou um provedor, tenta o próximo da cadeia — medido em produção em 2026-12-12, a conta Anthropic sem crédito derrubava a geração inteira com um 400 "credit balance is too low". Escolha EXPLÍCITA no painel (ou `BLOG_LLM`) não tem reserva de propósito: quem escolheu um provedor quer aquele, e trocar sozinho esconderia o problema. O provedor que respondeu fica marcado por thread (`_estado`), porque com reserva o primeiro da cadeia pode ter falhado.
 
 ## Simulador "Vivendo de Imóveis" (/vivendo-de-imoveis)
 
@@ -1367,16 +1368,9 @@ curl "https://rodrigomatheus.com.br/api/refresh?key=$REFRESH_KEY"
 ## Testes
 
 ```bash
-cd api && source .venv/bin/activate && pytest      # ~1215 testes
-cd web && npm test                                  # 925 testes
+cd api && source .venv/bin/activate && pytest      # ~1150 testes
+cd web && npm test                                  # 848 testes
 ```
-
-**Máquina ocupada derruba teste que não tem erro de lógica** (2026-11-25, load médio 40 a 60 por causa de outros projetos e do
-Drive sincronizando esta pasta): o `waitFor`/`findBy*` do Testing Library tem limite PRÓPRIO de 1 s, que estoura antes do
-`testTimeout` do vitest. `src/test/setup.ts` põe `asyncUtilTimeout` em 8 s (só atrasa quem já ia falhar). As páginas dos
-simuladores (`planner-page.test.tsx`, `pension-page.test.tsx`) têm `testTimeout` de 90 s pelo mesmo motivo: a da previdência
-leva 7 s sozinha e passou de 100 s com a máquina cheia. Para uma rodada confiável nesses dias:
-`npx vitest run --maxWorkers=3`. Falha rápida (1 a 2 s) logo depois de um teste que estourou costuma ser cascata, não bug.
 
 **Teste que confere efeito colateral do `useEffect` (título da aba, `<html lang>`) espera com `waitFor`.**
 O React roda o efeito numa tarefa SEPARADA, depois de desenhar: conferir na linha seguinte ao `findBy…`
@@ -1480,86 +1474,6 @@ nem de tamanho de corpo; chave pública do navegador aceitando qualquer origem.
   propagar, não conclua nada no primeiro minuto); a sessão do PO seguiu válida (`accounts:lookup` 200) e, num navegador
   limpo, "Entrar com Google" abriu a tela de login do Google normalmente. **Não validado: um login novo do começo ao
   fim** (precisa da conta dele) e a renovação do token depois de uma hora.
-
-## Utilitários sem login e valores padrão (2026-11-25)
-
-Pedido do PO: os dois utilitários (`/vivendo-de-imoveis`, `/previdencia-privada`) passam a funcionar logados e não logados.
-O visitante abre e já vê o formulário, brinca à vontade e, se quiser, entra com o Google para salvar e voltar depois. E o
-administrador escolhe os **valores padrão** que o visitante vê, porque "não quero que use o meu, que aí acaba expondo o meu
-salário, minha vida pessoal".
-
-| Peça | Onde | Papel |
-|---|---|---|
-| Estado | `web/src/pages/plan/usePlanSession.ts` | Hook dos DOIS utilitários: padrão, sessão, plano, autosave, pergunta pós-login, modo do administrador. |
-| Faixa do topo | `web/src/pages/plan/PlanBar.tsx` | "Salvar com o Google" / e-mail + estado + sair; pergunta de conflito; painel do administrador. |
-| Regras puras | `web/src/plan/resolve.ts` | `deepEqual` e `resolveAfterLogin` (testados sem React). |
-| Lembrete | `web/src/plan/session-hint.ts` | `localStorage` `rm:entrou`: só "alguém entrou aqui", nunca quem. |
-| Padrões no servidor | `{planner,pension}/store.py` | `get_defaults`/`save_defaults`, documento `app_defaults/{planner,pension}`. |
-| Rotas | `{planner,pension}/routes.py` | `GET /api/*/defaults` pública; `PUT` só do administrador; `GET /plan` devolve `saved` e `isAdmin`. |
-
-- **O plano pessoal NUNCA vira padrão, e o padrão nunca vira plano de ninguém.** São coleções separadas (`planner_plans`
-  por uid; `app_defaults` com um documento por utilitário) e nenhuma função copia uma para a outra. No navegador, o
-  administrador edita o padrão num MODO à parte: o plano pessoal dele fica guardado em memória e volta intacto, e o
-  autosave do plano fica desligado enquanto isso. Os testes que seguram isto: `test_*_defaults.py` ("o plano do admin
-  nunca vira o padrão do visitante") e `usePlanSession.test.tsx` ("o plano pessoal NUNCA recebe valores do modo padrão").
-- **Leitura pública, gravação não.** `GET /api/*/defaults` não pede login nem prova do navegador (`PUBLIC_READS` em
-  `guard/policy.py`, CAMINHO EXATO e só GET/HEAD): quem só brinca não carrega o Firebase, então não tem como mandar a
-  prova. O servidor manda `Cache-Control: public, max-age=0, s-maxage=60`, **mas o Hosting sobrescreve o Cache-Control de
-  TODA resposta com o `no-cache` da regra `**` do `firebase.json`**: por isso há uma regra própria,
-  `/api/@(planner|pension)/defaults`, DEPOIS da geral (a última que bate vence; `hosting-cache.test.ts` trava a ordem). Sem
-  ela, todo visitante acordava o Cloud Run e o primeiro esperava a partida a frio com o formulário escondido. O
-  administrador editando lê com `?fresh=<agora>` para furar a borda (a chave de cache inclui a query).
-  **Achado, não mexido:** pelo mesmo motivo o `s-maxage=300` de `/api/blog/posts` também não chega ao navegador (medido
-  `x-cache: MISS`); a frase "o cache de CDN faz o container ser acionado raramente" (blog, acima) só vale para quem
-  tiver regra própria no Hosting. A resposta só tem `params`, `updatedAt` e `custom`: nada de quem gravou. `PUT` passa por TUDO: prova do navegador,
-  login Google (`user_only`), lista de administradores do painel (`blog.auth.is_admin`, lida na hora, a MESMA do blog) e o
-  limite de gravações por conta. **O servidor decide quem é admin** (`isAdmin` em `GET /plan`): a tela só esconde o botão.
-- **Gravar o padrão SUBSTITUI o anterior inteiro** (fábrica + o que veio), em vez de somar: o que o administrador vê no
-  formulário é o que o visitante recebe, sem sobra escondida. Validação igual à do plano (`sanitize`, contrato <= 100%).
-- **Conta nova começa do padrão do administrador** (`get_plan` sem documento devolve `saved: false` e os padrões). Plano já
-  salvo não muda quando o padrão muda: `merged` continua partindo do exemplo de FÁBRICA, que só preenche campo que não existia.
-- **Firebase e reCAPTCHA só carregam quando precisam** (`import()` dentro do hook): no clique de "salvar com o Google", ou
-  para quem tem o lembrete. Visitante que só olha não baixa o SDK e não gasta uma verificação da cota gratuita de reCAPTCHA
-  (10 mil por mês). Quem já entrou antes vê "Carregando…" até o plano chegar (`bootPending`), para o formulário não piscar do
-  padrão para o plano. Sem armazenamento (janela privada) o lembrete só fica desligado: entra-se clicando em salvar.
-- **O que acontece ao entrar** (`resolveAfterLogin`): conta sem plano e tela intocada → mostra o padrão e não grava; conta
-  sem plano e tela mexida → grava o que a pessoa montou (era isso que ela queria salvar); conta com plano e tela intocada →
-  carrega o plano; conta com plano e tela mexida → PERGUNTA ("manter o plano salvo" / "usar o que está na tela"), porque os
-  dois têm valor e gravar um apagaria o outro. "Tela mexida" é `deepEqual` contra o padrão que a página recebeu.
-  **Dois botões de entrada** (pedido do PO, 2026-11-25: "falta o botão entrar, para quem já tem salvo carregar o que fez"):
-  "salvar com o Google" (`login('save')`, o comportamento acima) e "entrar" (`login('enter')`). Quem clica em **entrar** quer
-  abrir o plano que já salvou: conta com plano → abre o salvo DIRETO, sem a pergunta, mesmo com a tela mexida (o que estava
-  na tela era brincadeira com o padrão); conta sem plano e tela intocada → fica no padrão e o `notice` avisa "esta conta ainda
-  não tem plano salvo, confira se entrou com a conta certa" (quase sempre foi a conta errada do Google); sem plano e tela
-  mexida → guarda a tela, sem aviso. O motivo do clique (`intentRef`) vale para UMA entrada só: é zerado ao resolver, em erro
-  e na saída, senão um "entrar" antigo pularia a pergunta de um "salvar" posterior. O aviso some na primeira mexida (dali em
-  diante o plano é guardado) e ao sair. Quem volta com o lembrete `rm:entrou` não passa por nenhum dos dois botões (intenção
-  'save', tela intocada: abre o plano).
-- **Plano que não carregou NUNCA é regravado.** `loaded` só vira verdadeiro depois que `getPlan` respondeu; se falhou
-  (reCAPTCHA bloqueado, rede), o erro aparece e o autosave fica desligado, senão ele gravaria o padrão por cima do plano de
-  verdade. Mesma razão de o autosave parar enquanto a pergunta está de pé.
-- **Sair devolve a tela ao padrão**, também quando o login expira: o plano de uma pessoa não fica à vista num computador
-  compartilhado. `skipNextSave` (ref) pula o autosave que a troca de parâmetros dispararia; ele é consumido na próxima
-  rodada do efeito, e quem o liga tem que trocar algo que faça o efeito rodar (hoje: `params`, `loaded`, `mode` ou `escolha`).
-- **Trocar para o modo padrão grava antes um autosave pendente** do plano (`pendingSave`): senão a edição feita nos últimos
-  900 ms se perdia na troca.
-- **Enquanto o administrador não define os padrões, o visitante vê o EXEMPLO DE FÁBRICA do código** (`DEFAULT_PARAMS` em
-  `web/src/planner/types.ts` e `api/planner/model.py`, e os equivalentes da previdência), com salário de R$ 34.000, saldo
-  devedor de R$ 400.000 etc. Esses números já estavam no código público do site; o plano pessoal do PO só existe no
-  Firestore, por uid. Primeiro passo depois do deploy: entrar no utilitário, "editar padrões dos visitantes", salvar os
-  valores que ele quer mostrar. Não há botão de apagar o padrão: "valores de fábrica" põe o exemplo na tela e ele salva.
-- **Nota baixa do reCAPTCHA = não consegue SALVAR, mas usa tudo.** Medido (2026-11-25) num navegador automatizado: a troca
-  da prova (`exchangeRecaptchaEnterpriseToken`) devolveu 403 "App attestation failed" (nota abaixo de `minValidScore` 0,5);
-  numa tentativa anterior do mesmo tipo de navegador a nota tinha passado, então ela varia. O que a pessoa vê é a frase de
-  `PROOF_FAILED` (recarregar; se continuar, desligar o bloqueador), nunca o `auth/internal-error` cru: `lib/firebase.ts#readable`
-  traduz o erro interno do login só depois de pedir a prova e ela de fato falhar (com a prova em ordem, o erro original segue,
-  sem culpar o reCAPTCHA à toa), e janela fechada vira "Entrada cancelada…" (`firebase.test.ts`). Se muita gente de verdade
-  cair aí, o botão é `minValidScore` em `.../apps/<appId>/recaptchaEnterpriseConfig` (`riskAnalysis`); baixar a nota deixa
-  mais robô passar. Antes desta mudança esse mesmo caso trancava a PÁGINA inteira (era preciso login para ver o formulário).
-- **Botão desligado precisa PARECER desligado**: `.cta` e `.chip` não mudam de cara com `disabled` (medido: opacidade 1), então
-  a `PlanBar` põe `disabled:opacity-40 disabled:cursor-not-allowed` (`OFF`). "Salvar como padrão" só liga com alteração nova.
-- Visitante pode ser barrado só em duas situações: login (precisa do reCAPTCHA) e erro de rede na leitura do padrão (aí vê
-  o exemplo de fábrica e o simulador segue funcionando, sem salvar).
 
 ## Segurança de `/api/refresh`
 

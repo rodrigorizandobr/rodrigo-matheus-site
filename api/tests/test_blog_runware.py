@@ -8,6 +8,7 @@ retry, igual ao espírito de `claude.complete`.
 import json
 
 import pytest
+import requests
 
 from blog import claude, gemini, runware, service, store
 from tests.test_blog_gemini import POST_OK, FakePost
@@ -216,12 +217,99 @@ class TestEscolhaDoProvedorRunware:
         assert gemini.photo_fits(b"x", "assunto") is True
         assert f.calls[0]["url"] == claude.URL
 
+class PorHost:
+    """Responde por host — `claude.requests`, `gemini.requests` e `runware.requests` são o MESMO
+    módulo `requests`, então patchear cada um separado faria o último vencer para todos."""
+
+    def __init__(self, **por_host):
+        self.por_host, self.calls = por_host, []
+
+    def __call__(self, url, **kwargs):
+        self.calls.append({"url": url, **kwargs})
+        for host, resposta in self.por_host.items():
+            if host in url:
+                status, payload = resposta
+                return type("R", (), {"status_code": status, "ok": status < 400,
+                                      "json": lambda _s: payload, "text": json.dumps(payload)})()
+        raise AssertionError(f"host inesperado: {url}")
+
+
+def _gemini_ok():
+    return 200, {"candidates": [{"content": {"parts": [{"text": json.dumps(POST_OK)}]}}]}
+
+
+def _runware_ok():
+    return 200, _chat(POST_OK)
+
+
+class TestCadeiaAutomatica:
+    """Medido em produção (2026-12-12): Anthropic sem crédito derrubou a geração inteira com o
+    Automático ligado. Automático agora tem RESERVA: falhou um, tenta o próximo. Escolha
+    explícita no painel continua sem reserva — quem escolheu sabe o que quer."""
+
+    def test_anthropic_sem_credito_cai_no_proximo_da_cadeia(self, monkeypatch):
+        monkeypatch.setattr(claude, "API_KEY", "c")
+        monkeypatch.setattr(gemini, "API_KEY", "g")
+        monkeypatch.setattr(gemini, "TEXT_PROVIDER", "auto")
+        router = PorHost(**{"api.anthropic.com": (400, {"error": {"message": "Your credit balance is too low"}}),
+                            "generativelanguage": _gemini_ok()})
+        monkeypatch.setattr(requests, "post", router)
+        post = gemini.generate_post("tema")
+        assert [c["url"] for c in router.calls][0].startswith("https://api.anthropic.com")
+        assert "generativelanguage" in router.calls[1]["url"]
+        assert post["provider"] == "gemini"
+
+    def test_anthropic_e_gemini_fora_cai_no_runware(self, monkeypatch):
+        monkeypatch.setattr(claude, "API_KEY", "c")
+        monkeypatch.setattr(gemini, "API_KEY", "g")
+        monkeypatch.setattr(runware, "API_KEY", "r")
+        monkeypatch.setattr(gemini, "TEXT_PROVIDER", "auto")
+        router = PorHost(**{"api.anthropic.com": (400, {"error": {"message": "credit"}}),
+                            "generativelanguage": (429, {"error": {"message": "cota"}}),
+                            "api.runware.ai": _runware_ok()})
+        monkeypatch.setattr(requests, "post", router)
+        post = gemini.generate_post("tema")
+        assert router.calls[-1]["url"] == runware.CHAT_URL
+        assert post["provider"] == "runware"
+
+    def test_todas_falhando_levantam_erro_dizendo_quem_falhou(self, monkeypatch, chave):
+        monkeypatch.setattr(claude, "API_KEY", "c")
+        monkeypatch.setattr(gemini, "API_KEY", "g")
+        monkeypatch.setattr(gemini, "TEXT_PROVIDER", "auto")
+        router = PorHost(**{"api.anthropic.com": (400, {"error": {"message": "credit"}}),
+                            "generativelanguage": (429, {"error": {"message": "cota"}}),
+                            "api.runware.ai": (402, {"error": {"message": "saldo"}})})
+        monkeypatch.setattr(requests, "post", router)
+        with pytest.raises(gemini.GeminiError) as exc:
+            gemini.generate_post("tema")
+        assert "anthropic" in str(exc.value) and "gemini" in str(exc.value) and "runware" in str(exc.value)
+
+    def test_escolha_explicita_nao_troca_de_provedor_sozinha(self, monkeypatch):
+        monkeypatch.setattr(claude, "API_KEY", "c")
+        monkeypatch.setattr(gemini, "API_KEY", "g")
+        monkeypatch.setattr(gemini, "TEXT_PROVIDER", "anthropic")
+        router = PorHost(**{"api.anthropic.com": (400, {"error": {"message": "credit balance is too low"}}),
+                            "generativelanguage": _gemini_ok()})
+        monkeypatch.setattr(requests, "post", router)
+        with pytest.raises(gemini.GeminiError, match="credit balance"):
+            gemini.generate_post("tema")
+        assert [c["url"] for c in router.calls] == ["https://api.anthropic.com/v1/messages"]
+
+    def test_com_imagem_a_cadeia_nao_tem_runware(self, monkeypatch, chave):
+        monkeypatch.setattr(claude, "API_KEY", "")
+        monkeypatch.setattr(gemini, "API_KEY", "g")
+        monkeypatch.setattr(gemini, "TEXT_PROVIDER", "auto")
+        assert "runware" not in gemini.chain(has_images=True)
+        assert gemini.chain(has_images=False)[-1] == "runware"
+
     def test_automatico_sem_claude_nem_gemini_cai_no_runware(self, monkeypatch, fake):
         monkeypatch.setattr(claude, "API_KEY", "")
         monkeypatch.setattr(gemini, "API_KEY", "")
         monkeypatch.setattr(gemini, "TEXT_PROVIDER", "auto")
         gemini.generate_post("tema")
         assert fake.calls[0]["url"] == runware.CHAT_URL
+
+
 
     def test_automatico_mantem_a_precedencia_antiga(self, monkeypatch):
         monkeypatch.setattr(gemini, "TEXT_PROVIDER", "auto")
