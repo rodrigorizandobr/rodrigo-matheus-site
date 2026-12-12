@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import threading
 from typing import Any
 
@@ -115,7 +116,8 @@ RULES = f"""REGRAS DE ESCRITA — elas são o motivo deste blog existir:
    protagonizou (empresa, produto, foguete, robô) + um verbo concreto + o detalhe que
    estranha; (b) uma pergunta direta ou uma afirmação ousada, sempre amarrada a ESTE fato
    concreto, nunca uma pergunta genérica que serviria pra qualquer post. Em até
-   {MAX_TITLE_CHARS} caracteres. PROIBIDO o molde de ensaio: "A ilusão de…", "O mito de…",
+   {MAX_TITLE_CHARS} caracteres. TÍTULO SEM ACENTO ESTÁ ERRADO: escreva "perfeição", "ação",
+   "não", "você", "decisão" com os acentos do português. PROIBIDO o molde de ensaio: "A ilusão de…", "O mito de…",
    "Por que X exige Y", "O fim de…", "O paradoxo…", "A verdade sobre…", e
    título feito só de substantivos abstratos (soberania, maturidade, arquitetura,
    conformidade). PROIBIDO também o clichê de manchete: "mudou o jogo", "revoluciona",
@@ -346,13 +348,60 @@ def _ask_gemini(prompt: str, system: str, schema: dict[str, Any] | None, model_n
         raise GeminiError(f"JSON inválido do Gemini: {exc}") from exc
 
 
+#: Palavras que, SEM acento, estão erradas em português — título assim é defeito, não estilo
+#: (medido em 2026-12-12: saiu "A busca pela perfeicao atrasa o projeto" e "recomeçar do zero…"
+#: com a primeira letra em minúscula). A lista só DISPARA a conferência: quem corrige é o modelo.
+SEM_ACENTO_ERRADO = (
+    "nao", "voce", "acao", "acoes", "tambem", "ja", "ate", "apos", "pais", "tres", "mes",
+    "sera", "atraves", "negocio", "perfeicao", "visao", "decisao", "execucao", "seguranca",
+    "experiencia", "inteligencia", "pratica", "tecnico", "logica", "estrategia", "producao",
+    "solucao", "solucoes", "missao", "versao", "gestao", "relacao", "condicao", "situacao",
+)
+
+
+def _sentence_case(title: str) -> str:
+    """Primeira letra maiúscula em caixa de frase — o modelo às vezes começa o título em minúscula."""
+    for i, c in enumerate(title):
+        if c.isalpha():
+            return title[:i] + c.upper() + title[i + 1:]
+    return title
+
+
+def _acentos_duvidosos(title: str) -> bool:
+    palavras = {re.sub(r"[^a-z0-9]", "", p.lower()) for p in (title or "").split()}
+    return any(p in SEM_ACENTO_ERRADO for p in palavras)
+
+
+def _fix_title(post: dict[str, Any]) -> dict[str, Any]:
+    """Uma conferência de ortografia do TÍTULO em português quando ele parece sem acento.
+
+    Título é a primeira coisa que o leitor vê: "perfeicao" no topo entrega descuido. Barato
+    porque só roda quando a heurística aponta; falhar não derruba o post (fica como veio)."""
+    pt = (post.get("i18n") or {}).get("pt") or {}
+    if not _acentos_duvidosos(pt.get("title") or ""):
+        return post
+    schema = {"type": "OBJECT", "properties": {"title": {"type": "STRING"}}, "required": ["title"]}
+    prompt = ("Corrija apenas a ortografia deste título em português do Brasil: devolva com a "
+              f"acentuação e a cedilha corretas, em caixa de frase (primeira letra maiúscula), sem "
+              f"mudar as palavras nem o sentido. TÍTULO: {pt.get('title')}")
+    try:
+        corrigido = _call(prompt, "Você corrige ortografia do português do Brasil.", schema=schema,
+                          model_name=CHECK_MODEL, temperature=0)
+    except GeminiError:
+        return post
+    titulo = (corrigido.get("title") or "").strip()
+    if not titulo:
+        return post
+    return {**post, "i18n": {**post["i18n"], "pt": {**pt, "title": _sentence_case(titulo)}}}
+
+
 def _normalize(raw: dict[str, Any]) -> dict[str, Any]:
     """Aplica as mesmas regras do núcleo puro — geração e revisão saem idênticas daqui."""
     i18n = {}
     for lang in model.LANGS:
         body = raw.get(lang) or {}
         i18n[lang] = {
-            "title": (body.get("title") or "").strip(),
+            "title": _sentence_case((body.get("title") or "").strip()),
             "excerpt": (body.get("excerpt") or "").strip(),
             # Sem título de seção, mesmo que o modelo escreva um: subtítulo no meio do post
             # é o que mais entrega texto de máquina (pedido do PO, 2026-10-16).
@@ -428,7 +477,7 @@ história é o material abaixo.)"""
 
 {material}{_avoid_block(avoid_titles or [])}{_avoid_covers_block(avoid_covers or [])}
 Escreva o post completo em português e em inglês, seguindo as regras."""
-    return _normalize(_call(prompt, f"{VOICE}\n\n{RULES}"))
+    return _fix_title(_normalize(_call(prompt, f"{VOICE}\n\n{RULES}")))
 
 
 # Formato tipo "top voice" de LinkedIn (Ricardo Amorim): citação/afirmação curta + UMA
@@ -451,7 +500,8 @@ RULES_REFLECTION = f"""REGRAS DE ESCRITA — formato REFLEXÃO, diferente do pos
    em quatro movimentos, não em um artigo.
 2. TÍTULO é a própria afirmação ou pergunta que abre a reflexão — curta, direta, do jeito
    que alguém diria em voz alta, nunca um resumo do parágrafo que vem depois. Em até
-   {MAX_TITLE_CHARS} caracteres, em caixa de frase (nunca Com Cada Palavra Maiúscula).
+   {MAX_TITLE_CHARS} caracteres, em caixa de frase (nunca Com Cada Palavra Maiúscula) e com
+   a acentuação correta do português — "perfeição", "não", "ação": título sem acento está errado.
 3. `excerpt` é a mesma ideia do título, com uma frase a mais de contexto, em até
    {MAX_EXCERPT_CHARS} caracteres.
 4. ESTRUTURA: {REFLECTION_SECTIONS} seção, {REFLECTION_PARAGRAPHS} parágrafos de
@@ -502,7 +552,7 @@ carreira dele que ilustre este tema — não é notícia, não troque de assunto
     {material}{_avoid_block(avoid_titles or [])}{_avoid_covers_block(avoid_covers or [])}
     Escreva a reflexão completa em português e em inglês, seguindo as regras."""
     post = _normalize(_call(prompt, f"{VOICE}\n\n{RULES_REFLECTION}"))
-    return _grow_if_short(post)
+    return _fix_title(_grow_if_short(post))
 
 
 def _reflection_words(post: dict[str, Any]) -> int:
@@ -551,7 +601,7 @@ INSTRUÇÃO DO AUTOR: {instruction}
 
 Devolva o post inteiro revisado, nos dois idiomas, no mesmo formato. Mantenha o que a
 instrução não pediu para mudar — isto é uma edição, não um post novo."""
-    return _normalize(_call(prompt, f"{VOICE}\n\n{RULES}"))
+    return _fix_title(_normalize(_call(prompt, f"{VOICE}\n\n{RULES}")))
 
 
 # ── conferência: afirmação sem fonte ─────────────────────────────────────────
@@ -611,6 +661,35 @@ def unsupported_claims(body: dict[str, Any], material: str) -> list[dict[str, st
         if trecho and _squash(trecho) in corrido:
             achados.append({"trecho": trecho, "porque": (item.get("porque") or "").strip()})
     return achados[:8]
+
+
+COVER_EDIT_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {"imagePrompt": {"type": "STRING"}},
+    "required": ["imagePrompt"],
+}
+
+COVER_EDIT_RULES = """Você escreve o pedido de uma NOVA versão da capa de um post de blog.
+
+O autor vê a capa atual e diz o que quer mudar. Devolva `imagePrompt` em INGLÊS, de 2 a 4
+frases, descrevendo a cena inteira como ela deve ficar — não só a mudança. Mantenha o que o
+autor não pediu para mudar (sujeito, enquadramento, clima) e aplique o pedido.
+
+Regras da capa da casa: é uma metáfora visual da história, em escala de mesa ou maquete, com
+um sujeito, uma ação e uma tensão visível; ambiente claro e limpo de pesquisa de alta
+tecnologia; o ÚNICO elemento saturado é um fio vermelho ("a single red thread", linha ou
+barbante) que FAZ a ação da metáfora — amarra, puxa, segura, vaza ou enrosca o sujeito,
+nunca enfeite solto ao lado; sem texto, letras ou logos; fotorrealista. Não use rack de
+servidor, corredor de data center, cérebro/rede neural/placa genéricos nem braço robótico
+genérico."""
+
+
+def cover_instruction(title: str, current_prompt: str, instruction: str) -> str:
+    """O pedido do autor (em português) vira o prompt de cena em inglês da capa editada."""
+    prompt = (f"TÍTULO DO POST: {title}\n\nCAPA ATUAL (prompt em inglês): {current_prompt or '(sem prompt)'}\n\n"
+              f"O QUE O AUTOR QUER MUDAR: {instruction}")
+    resposta = _call(prompt, COVER_EDIT_RULES, schema=COVER_EDIT_SCHEMA, model_name=CHECK_MODEL, temperature=0.4)
+    return (resposta.get("imagePrompt") or "").strip()
 
 
 PHOTO_SCHEMA = {

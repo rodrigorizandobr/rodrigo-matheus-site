@@ -253,6 +253,13 @@ def admin_cover(post_id: str):
         post = store.update_post(post_id, {"image": media.as_cover(item)})
         return (jsonify({"post": _json(post)}) if post else (jsonify({"error": "not found"}), 404))
 
+    if "instruction" in body:
+        try:
+            post = service.edit_cover(post_id, body.get("instruction") or "")
+        except service.CoverEditError as exc:
+            return jsonify({"error": str(exc)}), 502
+        return (jsonify({"post": _json(post)}) if post else (jsonify({"error": "not found"}), 404))
+
     post = service.regenerate_cover(post_id, body.get("prompt"))
     if not post:
         return jsonify({"error": "not found"}), 404

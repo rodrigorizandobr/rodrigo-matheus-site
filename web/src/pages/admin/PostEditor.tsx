@@ -13,6 +13,8 @@ type Props = {
   onSave: () => void
   onRevise: (instruction: string) => void
   onCover: (prompt: string) => void
+  /** edita a capa ATUAL seguindo um pedido em português (a imagem entra como referência) */
+  onEditCover: (instruction: string) => void
   onPublish: () => void
   onUnpublish: () => void
   onSchedule: (when: Date) => void
@@ -49,6 +51,7 @@ export function PostEditor(p: Props) {
   const [instruction, setInstruction] = useState('')
   const [clipRequest, setClipRequest] = useState('')
   const [coverPrompt, setCoverPrompt] = useState(p.post.imagePrompt ?? '')
+  const [coverInstruction, setCoverInstruction] = useState('')
   const [when, setWhen] = useState(() => toLocalInput(p.post.scheduledFor))
   const [tagsText, setTagsText] = useState(() => p.post.tags.join(', '))
   const titleRef = useRef<HTMLTextAreaElement>(null)
@@ -218,8 +221,26 @@ export function PostEditor(p: Props) {
                         className={`chip !h-9 justify-center ${BTN}`}>tirar</button>
               )}
             </div>
+            <details className="border-t border-line pt-3" open>
+              <summary className="field-label !mb-0 cursor-pointer">
+                {p.post.image ? 'editar a capa com IA' : 'criar a capa com IA'}
+              </summary>
+              <textarea className="field !min-h-[4.5rem] mt-2"
+                        placeholder="O que você quer mudar? Ex.: troque o objeto por um barquinho de papel; deixe o fundo mais escuro; a cena mais dramática."
+                        value={coverInstruction} disabled={disabled}
+                        onChange={(e) => setCoverInstruction(e.target.value)} />
+              <button type="button" className={`cta !py-2 w-full justify-center mt-2 ${BTN}`}
+                      disabled={disabled || !coverInstruction.trim()}
+                      onClick={() => { p.onEditCover(coverInstruction.trim()); setCoverInstruction('') }}>
+                {p.busy === 'cover' ? 'editando…' : (p.post.image ? 'editar capa com IA' : 'criar capa com IA')}
+              </button>
+              <p className="text-[11.5px] text-muted mt-2 leading-relaxed">
+                A IA parte {p.post.image ? 'da capa atual' : 'do zero'} e mantém a direção de arte do site
+                (fundo claro, fio vermelho como único vermelho).
+              </p>
+            </details>
             <details className="border-t border-line pt-3">
-              <summary className="field-label !mb-0 cursor-pointer">gerar uma capa direto pelo prompt</summary>
+              <summary className="field-label !mb-0 cursor-pointer">gerar uma capa do zero pelo prompt</summary>
               <textarea className="field !min-h-[4.5rem] mt-2" placeholder="Descreva a cena (inglês)" value={coverPrompt}
                         disabled={disabled} onChange={(e) => setCoverPrompt(e.target.value)} />
               <button type="button" className={`cta !py-2 w-full justify-center mt-2 ${BTN}`}
@@ -273,6 +294,22 @@ export function PostEditor(p: Props) {
 
           <div className="panel p-5 grid gap-3">
             <span className="field-label !mb-0">Editar com IA</span>
+            <p className="text-[11.5px] text-muted leading-relaxed">
+              O pedido vale para o texto dos dois idiomas e é salvo antes de rodar. Comece por um atalho
+              ou escreva o seu.
+            </p>
+            <div className="flex gap-1.5 flex-wrap">
+              {[
+                'deixe mais longo, sem repetir ideia',
+                'deixe mais curto',
+                'corrija acentuação e gramática, sem mudar o sentido',
+                'título mais direto e específico',
+                'troque o jargão por linguagem de conversa',
+              ].map((sugestao) => (
+                <button key={sugestao} type="button" className="toggle-chip !text-[11px]" disabled={disabled}
+                        onClick={() => setInstruction(sugestao)}>{sugestao}</button>
+              ))}
+            </div>
             <textarea className="field !min-h-[5rem]" placeholder="Ex.: deixe mais curto, tire o jargão e acrescente um contra-argumento na seção 2."
                       value={instruction} disabled={disabled} onChange={(e) => setInstruction(e.target.value)} />
             <button type="button" className={`cta !py-2 ${BTN}`}

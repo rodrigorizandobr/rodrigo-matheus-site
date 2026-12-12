@@ -64,14 +64,16 @@ ART_DIRECTION = (
 )
 
 
-def _ask_model(model: str, prompt: str) -> bytes | None:
+def _ask_model(model: str, prompt: str, reference: bytes | None = None) -> bytes | None:
+    partes: list[dict[str, Any]] = []
+    if reference:  # edição: o modelo parte da imagem atual e aplica o pedido
+        partes.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(reference).decode()}})
+    partes.append({"text": f"{ART_DIRECTION}\n\nSCENE: {prompt}"})
     res = requests.post(
         f"{BASE}/models/{model}:generateContent",
         headers={"x-goog-api-key": API_KEY, "content-type": "application/json"},
-        json={
-            "contents": [{"role": "user", "parts": [{"text": f"{ART_DIRECTION}\n\nSCENE: {prompt}"}]}],
-            "generationConfig": {"imageConfig": dict(IMAGE_CONFIG)},
-        },
+        json={"contents": [{"role": "user", "parts": partes}],
+              "generationConfig": {"imageConfig": dict(IMAGE_CONFIG)}},
         timeout=TIMEOUT,
     )
     if not res.ok:
@@ -90,16 +92,20 @@ def provider() -> str:
     return "runware" if RUNWARE_KEY else "gemini"
 
 
-def _ask_runware(prompt: str) -> bytes | None:
+def _ask_runware(prompt: str, reference: bytes | None = None) -> bytes | None:
+    tarefa: dict[str, Any] = {
+        "taskType": "imageInference", "taskUUID": str(uuid.uuid4()), "model": RUNWARE_MODEL,
+        "positivePrompt": f"{ART_DIRECTION}\n\nSCENE: {prompt}",
+        "width": RUNWARE_SIZE[0], "height": RUNWARE_SIZE[1],
+        "numberResults": 1, "outputType": "base64Data", "outputFormat": "JPG", "includeCost": True,
+    }
+    if reference:  # edição (image-to-image): a imagem atual vira referência do pedido
+        tarefa["inputs"] = {"referenceImages": [
+            "data:image/jpeg;base64," + base64.b64encode(reference).decode()]}
     res = requests.post(
         RUNWARE_URL,
         headers={"Authorization": f"Bearer {RUNWARE_KEY}", "content-type": "application/json"},
-        json=[{
-            "taskType": "imageInference", "taskUUID": str(uuid.uuid4()), "model": RUNWARE_MODEL,
-            "positivePrompt": f"{ART_DIRECTION}\n\nSCENE: {prompt}",
-            "width": RUNWARE_SIZE[0], "height": RUNWARE_SIZE[1],
-            "numberResults": 1, "outputType": "base64Data", "outputFormat": "JPG", "includeCost": True,
-        }],
+        json=[tarefa],
         timeout=TIMEOUT,
     )
     corpo = res.json() if res.ok else {}
@@ -118,26 +124,27 @@ def _ask_runware(prompt: str) -> bytes | None:
     return None
 
 
-def _sources() -> list[tuple[str, Any]]:
+def _sources(reference: bytes | None = None) -> list[tuple[str, Any]]:
     """Quem tentar, em ordem. Runware primeiro quando é ele o escolhido; o Gemini fica de reserva:
     post sem capa (ou com foto de banco de imagens) é pior do que uma capa pelo caminho antigo."""
     fontes: list[tuple[str, Any]] = []
     if provider() == "runware" and RUNWARE_KEY:
-        fontes.append(("runware", _ask_runware))
+        fontes.append(("runware", lambda p: _ask_runware(p, reference)))
     if API_KEY:
         for modelo in (m for m in (IMAGE_MODEL, IMAGE_MODEL_FALLBACK) if m):
-            fontes.append(("gemini", lambda p, m=modelo: _ask_model(m, p)))
+            fontes.append(("gemini", lambda p, m=modelo: _ask_model(m, p, reference)))
     return fontes
 
 
-def generate_image(prompt: str, alt: str = "") -> dict[str, Any] | None:
+def generate_image(prompt: str, alt: str = "", reference: bytes | None = None) -> dict[str, Any] | None:
     """Gera a capa na direção de arte do site e cataloga.
 
-    Sem crédito: a capa é ilustração editorial do site, não citação de terceiro.
-    Crédito existe para dar a quem é devido — banco de imagens tem, ilustração
-    da casa não tem.
+    `reference` transforma a geração em EDIÇÃO: a imagem atual é a base e o prompt diz o que
+    muda (pedido do PO, 2026-12-12: editar a capa com IA sem perder a composição que ele
+    aprovou). Sem crédito: a capa é ilustração editorial do site, não citação de terceiro.
+    Crédito existe para dar a quem é devido — banco de imagens tem, ilustração da casa não.
     """
-    for nome, pedir in _sources():
+    for nome, pedir in _sources(reference):
         try:
             raw = pedir(prompt)
         except Exception:
@@ -145,6 +152,11 @@ def generate_image(prompt: str, alt: str = "") -> dict[str, Any] | None:
         if raw:
             return media.store_image(raw, provider=nome, alt=alt, credit="", prompt=prompt)
     return None
+
+
+def edit_image(prompt: str, reference: bytes, alt: str = "") -> dict[str, Any] | None:
+    """Edita a capa existente a partir de uma instrução já convertida em prompt de cena."""
+    return generate_image(prompt, alt=alt, reference=reference)
 
 
 def search_stock(query: str, per_page: int = 24) -> list[dict[str, Any]]:

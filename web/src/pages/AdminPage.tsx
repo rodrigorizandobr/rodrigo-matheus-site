@@ -277,6 +277,9 @@ export function AdminPage() {
           onSave={() => run('save', persist, 'Post salvo.')}
           onRevise={(instruction) => run('revise', afterSaving((id) => api.revise(id, instruction)), 'Post reescrito pela IA.')}
           onCover={(prompt) => run('cover', async () => { applyServer(await api.cover(editing.id, prompt), true) }, 'Capa nova gerada.')}
+          onEditCover={(instruction) => run('cover', async () => {
+            applyServer(await api.editCover(editing.id, instruction), true)
+          }, 'Capa editada pela IA.')}
           onToggleLinkedin={() => run('linkedin', async () => {
             applyServer(await api.update(editing.id, { linkedinEnabled: editing.linkedinEnabled === false }), true)
           })}

@@ -381,6 +381,37 @@ def regenerate_cover(post_id: str, prompt: str | None = None) -> dict[str, Any] 
     return store.update_post(post_id, {"image": cover, "imagePrompt": usado})
 
 
+class CoverEditError(RuntimeError):
+    """A edição da capa não produziu imagem — a capa atual fica como está."""
+
+
+def edit_cover(post_id: str, instruction: str) -> dict[str, Any] | None:
+    """Edita a CAPA por instrução em português (pedido do PO, 2026-12-12).
+
+    Vai em duas etapas: o pedido do autor vira prompt de cena em inglês (o modelo de imagem
+    segue inglês muito melhor) e a imagem atual entra como referência, então a composição que
+    ele aprovou continua de pé — é edição, não um sorteio novo. Sem capa ainda, cai na geração
+    normal. Falhou a imagem: a capa antiga fica e a rota diz o motivo.
+    """
+    post = store.get_post(post_id)
+    if not post:
+        return None
+    pedido = (instruction or "").strip()
+    if not pedido:
+        raise CoverEditError("escreva o que você quer mudar na capa")
+    pt = (post.get("i18n") or {}).get("pt") or {}
+    novo_prompt = gemini.cover_instruction(pt.get("title", ""), post.get("imagePrompt", ""), pedido)
+    if not novo_prompt:
+        raise CoverEditError("não deu para montar o pedido da capa — tente de novo")
+    atual = post.get("image") or {}
+    reference = media.read_image(atual["hash"]) if atual.get("hash") else None
+    cover = (images.edit_image(novo_prompt, reference, alt=post.get("imageAlt", "")) if reference
+             else images.build_cover(novo_prompt, post.get("imageAlt", "")))
+    if not cover:
+        raise CoverEditError("a IA não devolveu imagem — a capa atual foi mantida")
+    return store.update_post(post_id, {"image": cover, "imagePrompt": novo_prompt})
+
+
 class NotConnectedError(RuntimeError):
     """Sem token do LinkedIn — o autor precisa conectar a conta no painel."""
 

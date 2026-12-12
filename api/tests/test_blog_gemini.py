@@ -208,6 +208,45 @@ class TestPostDeNovidade:
         assert "Na minha leitura" not in _sistema(fake)
 
 
+class TestTituloSemAcento:
+    """Medido em 2026-12-12: "A busca pela perfeicao atrasa o projeto" e título começando em
+    minúscula. Título é a primeira coisa que o leitor vê; acento faltando entrega descuido."""
+
+    def test_primeira_letra_sobe_sozinha_sem_chamar_o_modelo(self, fake):
+        fake.payload = _resposta({**POST_OK, "pt": {**POST_OK["pt"], "title": "escala de times"}})
+        assert gemini.generate_post("tema")["i18n"]["pt"]["title"] == "Escala de times"
+
+    def test_titulo_sem_acento_dispara_uma_conferencia(self, monkeypatch):
+        """A lista só DISPARA; quem corrige é o modelo (uma chamada barata, só quando precisa)."""
+        chamadas = []
+        torto = {**POST_OK, "pt": {**POST_OK["pt"], "title": "A busca pela perfeicao atrasa o projeto"}}
+
+        def _call(prompt, system, **kw):
+            chamadas.append(prompt)
+            if "ortografia" in prompt:
+                return {"title": "A busca pela perfeição atrasa o projeto"}
+            return torto
+
+        monkeypatch.setattr(gemini, "_call", _call)
+        post = gemini.generate_post("tema")
+        assert post["i18n"]["pt"]["title"] == "A busca pela perfeição atrasa o projeto"
+        assert any("ortografia" in c for c in chamadas)
+
+    def test_titulo_correto_nao_gasta_chamada_extra(self, monkeypatch):
+        chamadas = []
+        monkeypatch.setattr(gemini, "_call", lambda *a, **kw: chamadas.append(1) or POST_OK)
+        gemini.generate_post("tema")
+        assert len(chamadas) == 1
+
+    def test_se_a_conferencia_falhar_o_post_sai_como_veio(self, monkeypatch):
+        def _call(prompt, *a, **kw):
+            if "ortografia" in prompt:
+                raise gemini.GeminiError("fora do ar")
+            return {**POST_OK, "pt": {**POST_OK["pt"], "title": "Titulo sem acento em acao"}}
+        monkeypatch.setattr(gemini, "_call", _call)
+        assert gemini.generate_post("tema")["i18n"]["pt"]["title"] == "Titulo sem acento em acao"
+
+
 class TestCabeInteiroNoLinkedIn:
     """O post inteiro tem que caber num post do LinkedIn, sem 'Continua no site'."""
 

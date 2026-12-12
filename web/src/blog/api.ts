@@ -128,6 +128,9 @@ export const blogApi = {
       /** gera uma capa nova com IA a partir de um prompt */
       cover: async (id: string, prompt?: string) =>
         (await callLong<{ post: Post }>(`/api/blog/admin/posts/${id}/cover`, 'POST', { prompt })).post,
+      /** edita a capa ATUAL a partir de um pedido em português (a imagem entra como referência) */
+      editCover: async (id: string, instruction: string) =>
+        (await callLong<{ post: Post }>(`/api/blog/admin/posts/${id}/cover`, 'POST', { instruction })).post,
       /** escolhe uma imagem já catalogada — `null` tira a capa */
       setCover: async (id: string, hash: string | null) =>
         (await call<{ post: Post }>(`/api/blog/admin/posts/${id}/cover`, 'POST', { hash })).post,

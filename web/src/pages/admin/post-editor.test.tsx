@@ -21,7 +21,7 @@ const post = (over: Partial<Post> = {}): Post => ({
 
 const props = (over = {}) => ({
   post: post(), busy: null, dirty: false,
-  onChange: vi.fn(), onSave: vi.fn(), onRevise: vi.fn(), onCover: vi.fn(),
+  onChange: vi.fn(), onSave: vi.fn(), onRevise: vi.fn(), onCover: vi.fn(), onEditCover: vi.fn(),
   onPublish: vi.fn(), onUnpublish: vi.fn(), onSchedule: vi.fn(), onDelete: vi.fn(),
   onClose: vi.fn(), onPreview: vi.fn(), onPickCover: vi.fn(), onClearCover: vi.fn(),
   onToggleLinkedin: vi.fn(), onShareLinkedin: vi.fn(), onRedoClip: vi.fn(), ...over,
@@ -281,5 +281,23 @@ describe('LinkedIn no editor: só manual', () => {
   it('desmarcado: o texto diz que só sai quando o autor mandar', () => {
     render(<PostEditor {...props({ post: post({ status: 'published', slug: 'x', linkedinEnabled: false }) })} />)
     expect(screen.getByText(/só sai quando você clicar em .publicar no linkedin agora./i)).toBeInTheDocument()
+  })
+})
+
+describe('Edição por IA', () => {
+  it('atalhos do texto preenchem o pedido e o botão manda', async () => {
+    const p = props()
+    render(<PostEditor {...p} />)
+    await userEvent.click(screen.getByRole('button', { name: /corrija acentuação e gramática/i }))
+    await userEvent.click(screen.getByRole('button', { name: /^reescrever$/i }))
+    expect(p.onRevise).toHaveBeenCalledWith(expect.stringMatching(/corrija acentuação/i))
+  })
+
+  it('editar a capa com IA manda a instrução em português', async () => {
+    const p = props({ post: post({ image: { hash: 'h', credit: '', sourceUrl: '', alt: 'capa' } }) })
+    render(<PostEditor {...p} />)
+    await userEvent.type(screen.getByPlaceholderText(/o que você quer mudar/i), 'troque o objeto por um barquinho')
+    await userEvent.click(screen.getByRole('button', { name: /editar capa com ia/i }))
+    expect(p.onEditCover).toHaveBeenCalledWith('troque o objeto por um barquinho')
   })
 })
