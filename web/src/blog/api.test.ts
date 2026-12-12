@@ -154,6 +154,18 @@ describe('operações longas: segunda origem', () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
     await expect(blogApi.admin(token, proof).generate()).rejects.toMatchObject({ status: 0 })
   })
+
+  it('falha demorada não repete: o servidor pode ter processado (post duplicado é pior)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 0)) // deixa o relógio andar
+      throw new TypeError('Failed to fetch')
+    }))
+    const relogio = [0, 50_000]
+    let i = 0
+    vi.spyOn(Date, 'now').mockImplementation(() => relogio[Math.min(i++, relogio.length - 1)])
+    await expect(blogApi.admin(token, proof).generate()).rejects.toMatchObject({ status: 0 })
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('biblioteca de mídia', () => {

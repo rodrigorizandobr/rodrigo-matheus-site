@@ -60,6 +60,13 @@ export const LONG_BASES = [
 /** A primeira origem — vídeo do recorte e prévia usam esta. */
 export const LONG_BASE = LONG_BASES[0]
 
+/**
+ * Falha de rede que já dura mais que isto NÃO tenta a outra origem: o bloqueio de rede morre em
+ * milissegundos, enquanto uma geração que o servidor processou leva segundos — repetir essa
+ * poderia gravar o post duas vezes. Vale só para `callLong`.
+ */
+export const RETRY_WINDOW_MS = 3000
+
 export type TokenGetter = () => Promise<string>
 
 export const blogApi = {
@@ -84,12 +91,14 @@ export const blogApi = {
       const init = json(method, await credentials(getToken, getProof), body)
       let falha: unknown
       for (const base of LONG_BASES) {
+        const inicio = Date.now()
         try {
           return await request<T>(`${base}${url}`, init)
         } catch (err) {
-          // status 0 = a requisição não chegou (rede/DNS/bloqueio): vale tentar a outra origem.
-          // Erro HTTP = o servidor respondeu; repetir poderia gerar o post duas vezes.
-          if (!(err instanceof ApiError) || err.status !== 0) throw err
+          // status 0 = a requisição não chegou (rede/DNS/bloqueio) e demorou pouco: vale tentar a
+          // outra origem. Erro HTTP, ou falha demorada, NÃO repete — o servidor pode ter processado.
+          const rapida = Date.now() - inicio < RETRY_WINDOW_MS
+          if (!(err instanceof ApiError) || err.status !== 0 || !rapida) throw err
           falha = err
         }
       }
