@@ -71,6 +71,27 @@ export function ConfigPanel({ config, busy, onSave }: {
           <p className="font-mono text-[11px] text-muted mt-1">{contar(draft.banned_phrases)} expressões</p>
         </div>
 
+        <div className="pt-4 border-t border-line">
+          <span className="field-label">Quem escreve</span>
+          <p className="text-[11.5px] text-muted mb-2 leading-relaxed">
+            Vale para escrever, revisar e conferir o texto. <strong>Automático</strong> usa Anthropic quando há
+            chave, senão Gemini, senão Runware. O Runware escreve com Gemini 3.5 Flash-Lite pela sua conta dele.
+            Conferência de foto e de vídeo continua no Anthropic/Gemini.
+          </p>
+          <div className="flex gap-1.5 flex-wrap">
+            {([
+              ['auto', 'Automático'],
+              ['anthropic', 'Anthropic'],
+              ['gemini', 'Gemini'],
+              ['runware', 'Runware'],
+            ] as const).map(([valor, rotulo]) => (
+              <button key={valor} type="button" className="toggle-chip"
+                      aria-pressed={draft.text_provider === valor}
+                      onClick={() => set('text_provider', valor)}>{rotulo}</button>
+            ))}
+          </div>
+        </div>
+
       </section>
 
       <section className="panel p-5 md:p-7 grid gap-4">

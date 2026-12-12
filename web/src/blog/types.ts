@@ -132,6 +132,8 @@ export type BlogConfig = {
   generate_weekdays: number[]
   /** busca notícias (Serper, Brasil) e lê as páginas antes de escrever */
   research_enabled: boolean
+  /** quem escreve o texto: auto = Anthropic se houver chave, senão Gemini, senão Runware */
+  text_provider: 'auto' | 'anthropic' | 'gemini' | 'runware'
   /** assuntos vigiados; o robô passa por todos em rodízio antes de repetir */
   news_terms: string[]
   /** temas do modo "reflexão" (sem notícia); o robô passa por todos em rodízio antes de repetir */

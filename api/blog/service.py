@@ -78,6 +78,7 @@ def generate(topic: str | None, now: datetime | None = None, context: str = "",
     """
     now = now or _now()
     cfg = store.get_config()
+    gemini.TEXT_PROVIDER = cfg.get("text_provider") or ""
     source = "manual"
 
     if reflection:
@@ -226,7 +227,8 @@ def _save_generated(topic: str, context: str, found: research.Research, source: 
                                  model.MEMORY_CLAIMS if sem_curriculo else ())
     draft["topic"] = topic
     draft["generation"] = {
-        "model": draft.get("model", ""), "generatedAt": now, "topic": topic, "source": source,
+        "model": draft.get("model", ""), "provider": draft.get("provider", ""),
+        "generatedAt": now, "topic": topic, "source": source,
         "researched": bool(found.context), "pagesRead": found.pages_read, "bannedLeft": sobrou,
         "unsupportedFound": sem_fonte, "unsupportedLeft": sem_fonte_sobrou,
     }
@@ -312,8 +314,10 @@ def revise(post_id: str, instruction: str) -> dict[str, Any] | None:
     post = store.get_post(post_id)
     if not post:
         return None
+    cfg = store.get_config()
+    gemini.TEXT_PROVIDER = cfg.get("text_provider") or ""
     revised = gemini.revise_post(post, instruction)
-    revised, _ = _scrub_vocab(revised, store.get_config().get("banned_phrases") or [])
+    revised, _ = _scrub_vocab(revised, cfg.get("banned_phrases") or [])
     return store.update_post(post_id, {"i18n": revised["i18n"], "tags": revised["tags"]})
 
 

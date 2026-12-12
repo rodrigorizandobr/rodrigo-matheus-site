@@ -37,6 +37,17 @@ class TestConfig:
         with pytest.raises(ValueError, match="generate_weekdays"):
             store.save_config({"generate_weekdays": [0, 9]})
 
+    def test_provedor_de_texto_nasce_automatico_e_salva_os_quatro_valores(self, db):
+        assert store.get_config()["text_provider"] == "auto"
+        for valor in ("anthropic", "gemini", "runware", "auto"):
+            store.save_config({"text_provider": valor})
+            assert store.get_config()["text_provider"] == valor
+
+    def test_provedor_de_texto_desconhecido_e_recusado(self, db):
+        for valor in ("openai", "", 3, None):
+            with pytest.raises(ValueError, match="text_provider"):
+                store.save_config({"text_provider": valor})
+
 
 class TestPosts:
     def _novo(self, **over):

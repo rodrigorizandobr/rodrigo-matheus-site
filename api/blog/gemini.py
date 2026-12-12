@@ -1,4 +1,4 @@
-"""Geração e revisão de posts: Claude quando há `ANTHROPIC_API_KEY`, Gemini Flash Lite senão.
+"""Geração e revisão de posts: Anthropic, Gemini ou Runware, conforme a escolha.
 
 Um post é UM documento bilíngue produzido numa chamada só: pedir português e
 inglês em duas chamadas dobra o custo e deixa as duas versões dizendo coisas
@@ -15,7 +15,7 @@ from typing import Any
 
 import requests
 
-from . import claude, model
+from . import claude, model, runware
 
 API_KEY = os.environ.get("GEMINI_API_KEY", "")
 BASE = "https://generativelanguage.googleapis.com/v1beta"
@@ -23,8 +23,13 @@ TEXT_MODEL = os.environ.get("BLOG_TEXT_MODEL", "gemini-3.5-flash-lite")
 #: conferir fato contra fonte pede mais que escrever: o flash-lite é o mesmo que inventou
 CHECK_MODEL = os.environ.get("BLOG_CHECK_MODEL", "gemini-3.8-flash")
 TIMEOUT = 120
-#: "anthropic" ou "gemini" força o motor; vazio escolhe sozinho (Claude se houver chave)
+#: "anthropic", "gemini" ou "runware" força o motor (saída de emergência, vence a
+#: configuração do painel); vazio deixa a configuração e a chave decidirem
 LLM_CHOICE = os.environ.get("BLOG_LLM", "").strip().lower()
+#: Provedor escolhido no painel (`blog_config/settings.text_provider`): aplicado por
+#: `service` e pela rotina do Mac no começo de cada operação. "" ou "auto" = automático.
+TEXT_PROVIDER = ""
+PROVIDERS = ("anthropic", "gemini", "runware")
 FREE_JSON = claude.FREE_JSON
 
 # Teto alto de propósito: post cortado no meio foi o defeito mais comum no
@@ -215,23 +220,57 @@ RULES = f"""REGRAS DE ESCRITA — elas são o motivo deste blog existir:
    `imageAlt` em português, descrevendo a imagem para quem não a vê."""
 
 
-def provider() -> str:
-    if LLM_CHOICE in ("anthropic", "gemini"):
-        return LLM_CHOICE
-    return "anthropic" if claude.API_KEY else "gemini"
+def provider(has_images: bool = False) -> str:
+    """Quem escreve/confeere TEXTO agora: `BLOG_LLM` manda, depois a configuração do
+    painel (`TEXT_PROVIDER`), depois a chave que existe (Anthropic, Gemini, Runware).
+
+    Chamada COM imagem nunca vai ao Runware, mesmo com ele escolhido: conferência de
+    foto e decisões do recorte de vídeo seguem no Anthropic/Gemini de sempre."""
+    escolha = LLM_CHOICE if LLM_CHOICE in PROVIDERS else TEXT_PROVIDER
+    if escolha not in PROVIDERS:
+        escolha = ""
+    if has_images and escolha == "runware":
+        escolha = ""
+    if escolha:
+        return escolha
+    if claude.API_KEY:
+        return "anthropic"
+    if API_KEY:
+        return "gemini"
+    if runware.API_KEY:
+        return "runware"
+    return "gemini"  # sem chave nenhuma: o caminho do Gemini levanta o erro dela faltando
+
+
+def _written_model() -> tuple[str, str]:
+    """(provedor, modelo de escrita) — o que uma geração deve registrar que escreveu o post."""
+    provedor = provider()
+    return provedor, {
+        "anthropic": claude.TEXT_MODEL,
+        "gemini": TEXT_MODEL,
+        "runware": runware.TEXT_MODEL,
+    }[provedor]
 
 
 def _call(prompt: str, system: str, schema: dict[str, Any] | None = None, model_name: str | None = None,
           temperature: float = 0.9, images: list[bytes] | None = None, timeout: int | None = None) -> dict[str, Any]:
     """Uma chamada de texto/visão que devolve JSON. `model_name` vazio = o modelo de escrever; preenchido =
-    o de conferir/olhar imagem (no Claude o nome do modelo do Gemini não vale, só o papel dele).
+    o de conferir/olhar imagem (no Claude e no Runware o nome do modelo do Gemini não vale, só o papel dele).
     O Claude não recebe `temperature`: os modelos atuais recusam o campo com 400."""
-    if provider() == "anthropic":
+    provedor = provider(has_images=bool(images))
+    if provedor == "anthropic":
         try:
             return claude.complete(prompt, system, schema or POST_SCHEMA,
                                    claude.TEXT_MODEL if model_name is None else claude.CHECK_MODEL,
                                    images=images, timeout=timeout)
         except claude.ClaudeError as exc:  # as rotas e o agendador já tratam GeminiError
+            raise GeminiError(str(exc)) from exc
+    if provedor == "runware":
+        try:
+            return runware.complete(prompt, system, schema or POST_SCHEMA,
+                                    runware.TEXT_MODEL if model_name is None else runware.CHECK_MODEL,
+                                    images=images, timeout=timeout, temperature=temperature)
+        except runware.RunwareError as exc:
             raise GeminiError(str(exc)) from exc
 
     if not API_KEY:
@@ -293,13 +332,15 @@ def _normalize(raw: dict[str, Any]) -> dict[str, Any]:
     for lang, body in i18n.items():
         if not body["title"] or not any(sec["paragraphs"] for sec in body["sections"]):
             raise GeminiError(f"Texto incompleto: o modelo devolveu '{lang}' sem título ou sem parágrafos")
+    provedor, modelo = _written_model()
     return {
         "slugBase": model.slugify(raw.get("slugBase") or i18n["pt"]["title"]),
         "tags": model.clean_tags(raw.get("tags") or []),
         "imagePrompt": (raw.get("imagePrompt") or "").strip(),
         "imageAlt": (raw.get("imageAlt") or "").strip(),
         "i18n": i18n,
-        "model": TEXT_MODEL,
+        "model": modelo,
+        "provider": provedor,
     }
 
 

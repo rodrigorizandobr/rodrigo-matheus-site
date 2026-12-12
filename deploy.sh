@@ -84,6 +84,8 @@ if [[ -n "${REFRESH_KEY:-}" && -n "${GITHUB_TOKEN:-}" ]]; then
     --set-env-vars "RUNWARE_API_KEY=${RUNWARE_API_KEY:-}" \
     --set-env-vars "BLOG_IMAGE_PROVIDER=${BLOG_IMAGE_PROVIDER:-}" \
     --set-env-vars "BLOG_RUNWARE_MODEL=${BLOG_RUNWARE_MODEL:-google:nano-banana@2.1}" \
+    --set-env-vars "BLOG_RUNWARE_TEXT_MODEL=${BLOG_RUNWARE_TEXT_MODEL:-google:gemini@3.5-flash-lite}" \
+    --set-env-vars "BLOG_RUNWARE_CHECK_MODEL=${BLOG_RUNWARE_CHECK_MODEL:-google:gemini@3.5-flash-lite}" \
     --quiet
 else
   echo "⚠ REFRESH_KEY/GITHUB_TOKEN ausentes no .env — pulando atualização de env vars."

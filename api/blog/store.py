@@ -83,6 +83,11 @@ def save_config(patch: dict[str, Any]) -> dict[str, Any]:
             value = sorted(set(value))
         if key in ("auto_publish", "research_enabled", "linkedin_enabled") and not isinstance(value, bool):
             raise ValueError(f"{key} deve ser booleano")
+        if key == "text_provider":
+            if isinstance(value, str):
+                value = value.strip().lower()
+            if value not in ("auto", "anthropic", "gemini", "runware"):
+                raise ValueError("text_provider deve ser auto, anthropic, gemini ou runware")
         if key in ("news_terms", "reflection_topics", "banned_phrases"):
             if not isinstance(value, list) or any(not isinstance(t, str) for t in value):
                 raise ValueError(f"{key} deve ser uma lista de textos")

@@ -32,6 +32,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "generate_weekdays": [0, 3],
     # Pesquisa na web (Serper + leitura das páginas) ao escrever. Opcional.
     "research_enabled": True,
+    # Quem escreve o texto: "auto" deixa a chave decidir (Anthropic, senão Gemini, senão
+    # Runware); um provedor fixo vale para escrever, revisar e conferir afirmações —
+    # conferência de foto/vídeo segue no Anthropic/Gemini. A variável BLOG_LLM, quando
+    # posta, continua mandando por cima disto (saída de emergência).
+    "text_provider": "auto",
     # Compartilhamento automático no LinkedIn. Desligado até o autor conectar a conta.
     "linkedin_enabled": False,
     # Assuntos vigiados. Medido contra o Serper: termo que é NOME PRÓPRIO (empresa,

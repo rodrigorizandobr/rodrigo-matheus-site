@@ -315,9 +315,22 @@ def _next_video(post: dict[str, Any], tools: Any, reason: str, kind: str, depth:
     return process(seguinte, tools, depth + 1)
 
 
+def _aplicar_provedor() -> None:
+    """Aplica o provedor de texto da configuração (`text_provider`) a esta rodada.
+
+    Só vale para texto (frase do vídeo, pedido do autor): chamada com imagem nunca
+    vai ao Runware — quem decide isso é `gemini.provider()`. Sem acesso à
+    configuração, fica o que já estava valendo; preferência não derruba rodada."""
+    try:
+        gemini.TEXT_PROVIDER = (store.get_config() or {}).get("text_provider") or ""
+    except Exception:
+        pass
+
+
 def process(post: dict[str, Any], tools: Any, depth: int = 0) -> dict[str, Any]:
     """Recorta UM post. Nunca levanta. Antes de desistir: outro modo de baixar, outra janela,
     outro vídeo da reserva, uma busca nova — e só então e-mail."""
+    _aplicar_provedor()
     video = post.get("video") or {}
     clip = post.get("clip") or {}
     if clip.get("status") != "pending" or not video.get("url"):

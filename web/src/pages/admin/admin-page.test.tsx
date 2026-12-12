@@ -34,7 +34,7 @@ const post = (over: Partial<Post> = {}): Post => ({
 
 const config = {
   timezone: 'America/Sao_Paulo', auto_publish: false, delay_days: 2, publish_hour: 8,
-  generate_hour: 6, generate_weekdays: [], research_enabled: true, news_terms: [], reflection_topics: [], banned_phrases: [],
+  generate_hour: 6, generate_weekdays: [], research_enabled: true, text_provider: 'auto', news_terms: [], reflection_topics: [], banned_phrases: [],
   linkedin_enabled: true,
 }
 

@@ -14,7 +14,7 @@ os.environ.setdefault("GITHUB_TOKEN", "test-token")
 sys.path.insert(0, str(Path(__file__).parent))
 
 import server  # noqa: E402
-from blog import claude, gemini, images, service  # noqa: E402
+from blog import claude, gemini, images, runware, service  # noqa: E402
 from guard import appcheck, web as guard_web  # noqa: E402
 from guard.ratelimit import Limiter  # noqa: E402
 
@@ -25,6 +25,8 @@ def isolate(monkeypatch, tmp_path):
     # quem rodou `source .env` não pode mandar teste de Gemini para o Claude por acidente
     monkeypatch.setattr(claude, "API_KEY", "")
     monkeypatch.setattr(gemini, "LLM_CHOICE", "")
+    monkeypatch.setattr(gemini, "TEXT_PROVIDER", "")
+    monkeypatch.setattr(runware, "API_KEY", "")
     # idem para a capa: com a chave do Runware no ambiente, teste de Gemini iria para o Runware
     monkeypatch.setattr(images, "RUNWARE_KEY", "")
     monkeypatch.setattr(images, "PROVIDER_CHOICE", "")
